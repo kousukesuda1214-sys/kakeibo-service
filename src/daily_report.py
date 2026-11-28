@@ -9,6 +9,7 @@
 - 前回サイクル同時点比の計算で、月末締めなどのときに日付計算が失敗する問題を回避。
 - 送る曜日を選べるようにした（「設定」シートの「日次決算を送る曜日」）。毎日送らない設定のときは、
   前回の決算から2日以上空いた日に「前回からの利用」の行を足し、間の日の利用も分かるようにした。
+- 「今日使える額（繰越込み）」の行を足した（2026/11）。
 """
 
 from datetime import datetime, timedelta
@@ -73,6 +74,28 @@ def _get_previous_period_to_date_total(records, period: dict) -> int:
         if prev_start <= row_date <= prev_target_end:
             total += _to_int(row[2])
     return total
+
+
+def _today_allowance_line(records, period: dict, period_budget: int, today: datetime) -> str:
+    """
+    今日使える額（2026/11 追加）。締め期間の予算を日数で割った額を1日分とし、
+    前日までに使い残した分は今日に上乗せ、使いすぎた分は今日から引く。
+    ＝「今日までの目安」−「締め期間の初日から前日までの利用」（「今日までの目安」と同じ丸め方）。
+    「ログ」から毎回数え直すので、日次決算を毎日送らない設定でも、送らなかった日の分がそのまま繰り越される。
+    締めをまたいでは繰り越さない（締めの翌日からは、新しい予算で数え直す）。
+    """
+    target_to_date = round(period_budget * period["day_index_in_period"] / period["days_in_period"])
+    used_before_today = 0
+    for row in records:
+        if len(row) < 3:
+            continue
+        row_date = _parse_date(row[1])
+        if row_date and period["period_start"].date() <= row_date.date() < today.date():
+            used_before_today += _to_int(row[2])
+    available = target_to_date - used_before_today
+    if available >= 0:
+        return f"🗓 今日使える額（繰越込み）：{available:,}円\n"
+    return f"🗓 今日使える額（繰越込み）：なし（前日までに{abs(available):,}円使いすぎ）\n"
 
 
 def build_report(today: datetime, previous: str | None = None):
@@ -165,6 +188,7 @@ def build_report(today: datetime, previous: str | None = None):
         f"{_since_previous_line(records, today, previous)}"
         f"📅 累計：{period_total:,}円　／　予算：{period_budget:,}円\n"
         f"🎯 今日までの目安：{budget_to_date:,}円\n"
+        f"{_today_allowance_line(records, period, period_budget, today)}"
         f"{pace_line}"
         f"{remaining_line}"
         f"📈 このペースが続いた場合の締め時点予測：{forecast:,}円\n"
