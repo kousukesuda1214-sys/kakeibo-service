@@ -146,6 +146,12 @@ def _parse_detail_date(raw: str):
 # 取引明細・ログ
 # ============================================================
 
+def _as_text(value: str) -> str:
+    """USER_ENTEREDで書き込むとき、数式として扱われる文字で始まる値を、ただの文字にする
+    （店舗名はメールの本文から取るので、他人が中身を決められる。先頭の ' はセルには表示されない）。"""
+    return "'" + value if value.startswith(("=", "+", "-", "@")) else value
+
+
 def append_transaction(effective_date: datetime, merchant: str, amount: int, category: str) -> None:
     """「取引明細」シートに1行追加する（GASのdetailSheet.appendRowに相当）。
     A列を空けたまま使う設計のため、append_row(table_range="A1")のような
@@ -159,7 +165,7 @@ def append_transaction(effective_date: datetime, merchant: str, amount: int, cat
     _call_with_retry(
         sheet.update,
         f"A{row_number}",
-        [["", effective_date.strftime("%Y/%m/%d %H:%M:%S"), merchant, amount, category]],
+        [["", effective_date.strftime("%Y/%m/%d %H:%M:%S"), _as_text(merchant), amount, category]],
         value_input_option="USER_ENTERED",
     )
 
@@ -560,7 +566,7 @@ def rebuild_daily_usage_sheet() -> None:
         new_rows.append([date_key, total, len(entries), "", "", "", tz_label])
         summary_row_numbers.append(len(new_rows))  # 今追加したまとめ行の行番号
         for e in entries:
-            new_rows.append(["", "", "", e["merchant"], e["amount"], e["category"], ""])
+            new_rows.append(["", "", "", _as_text(e["merchant"]), e["amount"], e["category"], ""])
 
     ss = _spreadsheet()
     try:
@@ -1140,7 +1146,7 @@ def bulk_append_transactions(rows: list[tuple]) -> None:
         return
     sheet = _spreadsheet().worksheet(config.SHEET_DETAIL)
     values = [
-        ["", d.strftime("%Y/%m/%d %H:%M:%S"), merchant, amount, category]
+        ["", d.strftime("%Y/%m/%d %H:%M:%S"), _as_text(merchant), amount, category]
         for d, merchant, amount, category in rows
     ]
     start_row = len(_call_with_retry(sheet.get_all_values)) + 1

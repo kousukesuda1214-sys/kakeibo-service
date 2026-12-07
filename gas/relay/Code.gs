@@ -40,6 +40,7 @@ const REQUIRED_SCOPES = [
   "https://www.googleapis.com/auth/drive.file",
 ];
 const STATE_TTL_MS = 60 * 60 * 1000; // 連携リンクの有効期限：1時間
+const MAX_STATES_PER_USER = 3; // 1人が同時に持てる連携リンクの数
 const PAST_TTL_MS = 400 * 24 * 60 * 60 * 1000; // 連携を解除した人の家計簿の控えを残す期間：約13か月
 const REQUIRED_PROPS = ["LINE_CHANNEL_ACCESS_TOKEN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "RUNNER_KEY"];
 const RUNNER_WORKFLOW_URL = "https://api.github.com/repos/kousukesuda1214-sys/kakeibo-service/actions/workflows/run.yml/dispatches";
@@ -52,7 +53,8 @@ const prop_ = (name) => props_().getProperty(name);
 // ============================================================
 
 function doGet() {
-  return HtmlService.createHtmlOutput("家計簿サービスの中継役は動いています。");
+  // HTMLで返すと、見た人が google.script.run で管理用の関数を呼べるおそれがあるので、ただの文字で返す
+  return ContentService.createTextOutput("家計簿サービスの中継役は動いています。");
 }
 
 function doPost(e) {
@@ -97,7 +99,10 @@ function doPost(e) {
 
 function handleLineEvent_(ev) {
   const userId = ev.source && ev.source.userId;
-  if (!userId) return;
+  // LINEの利用者IDの形でないものは受け付けない（なりすましの通知で保存領域を埋められないように）
+  if (!/^U[0-9a-f]{32}$/.test(String(userId || ""))) return;
+  // 未連携の人に連携リンクを作る前に、本当に友だちかをLINEに確認する
+  if (ev.type !== "unfollow" && !getUser_(userId) && !isFriend_(userId)) return;
 
   if (ev.type === "follow") {
     // 友だち追加（ブロック解除も含む）への、最初のあいさつ。すでに連携済みの人（ブロック解除など）には、おかえりのあいさつ
@@ -160,13 +165,18 @@ function messagesFor_(userId, text) {
   ];
 }
 
-function handleUnfollow_(userId) {
-  // なりすまし対策：本当にブロックされているかをLINEに確認する（友だちなら200が返る）
+/** 友だちかどうかをLINEに聞く（友だちなら200が返る）。 */
+function isFriend_(userId) {
   const res = UrlFetchApp.fetch("https://api.line.me/v2/bot/profile/" + encodeURIComponent(userId), {
     headers: { Authorization: "Bearer " + prop_("LINE_CHANNEL_ACCESS_TOKEN") },
     muteHttpExceptions: true,
   });
-  if (res.getResponseCode() === 200) return;
+  return res.getResponseCode() === 200;
+}
+
+function handleUnfollow_(userId) {
+  // なりすまし対策：本当にブロックされているかをLINEに確認する
+  if (isFriend_(userId)) return;
 
   const user = getUser_(userId);
   if (!user) return;
@@ -271,9 +281,20 @@ function push_(userId, text) {
 
 function newConnectLink_(userId) {
   cleanupStates_();
+  dropOldStates_(userId);
   const state = Utilities.getUuid();
   props_().setProperty("state:" + state, JSON.stringify({ userId: userId, exp: Date.now() + STATE_TTL_MS }));
   return PAGE_URL + "?s=" + state;
+}
+
+/** 1人が持てる有効な連携リンクは MAX_STATES_PER_USER 本まで（新しい1本を作る前に、古いものを消す）。 */
+function dropOldStates_(userId) {
+  const all = props_().getProperties();
+  Object.keys(all)
+    .filter((k) => k.indexOf("state:") === 0 && JSON.parse(all[k]).userId === userId)
+    .sort((a, b) => JSON.parse(all[b]).exp - JSON.parse(all[a]).exp)
+    .slice(MAX_STATES_PER_USER - 1)
+    .forEach((k) => props_().deleteProperty(k));
 }
 
 function cleanupStates_() {

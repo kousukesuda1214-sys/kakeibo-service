@@ -25,6 +25,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from . import config, sheets_client
+from .textutil import one_line
 
 _JST = ZoneInfo("Asia/Tokyo")
 
@@ -438,7 +439,7 @@ def ai_categorize(merchant_name: str) -> str:
         if text in options:
             category = text
     except requests.RequestException as e:
-        print(f"AIカテゴリ判定に失敗しました（{key}）: {e}")
+        print(f"AIカテゴリ判定に失敗しました（{one_line(key)}）: {one_line(e)}")
 
     _ai_category_cache[key] = category
     return category

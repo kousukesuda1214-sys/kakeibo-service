@@ -90,7 +90,8 @@ def run_user(label: str, user: dict) -> bool:
         print(f"{label}：⏱ 時間切れ（{USER_TIMEOUT_SEC // 60}分）")
         return False
 
-    lines = proc.stdout.splitlines()
+    # splitlines() は U+2028 などでも区切るので使わない（メールの文字で合図の行を作れないように）
+    lines = proc.stdout.split("\n")
     if "KAKEIBO_SHEET_READY" in lines:
         try:
             relay("mark_sheet_ready", user_id=user["user_id"])
@@ -123,7 +124,8 @@ def run_user(label: str, user: dict) -> bool:
 
     status = "❌ 失敗" if proc.returncode != 0 else "⚠️ 一部エラー"
     print(f"{label}：{status}（{elapsed:.0f}秒）")
-    for _, where, kind in errors:
+    for error in errors:
+        where, kind = (error[1:3] + ["不明", "不明"])[:2]
         print(f"    エラー：{where}（{kind}）")
     for t in traces:
         print(f"      {t}")
@@ -143,7 +145,13 @@ def main() -> None:
 
     failures = 0
     for index, user in enumerate(users, start=1):
-        if not run_user(f"利用者#{index}", user):
+        try:
+            ok = run_user(f"利用者#{index}", user)
+        except Exception as e:
+            # 1人で想定外のエラーが起きても、残りの人の処理は続ける。本文は公開ログに出さない
+            print(f"利用者#{index}：❌ 失敗（{type(e).__name__}）")
+            ok = False
+        if not ok:
             failures += 1
 
     print(f"完了：成功 {len(users) - failures}人 ／ 失敗 {failures}人")

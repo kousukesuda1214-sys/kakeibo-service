@@ -49,6 +49,7 @@ from . import (
 )
 from .gmail_client import get_gmail_service, fetch_unprocessed_messages, remove_processed_label, count_missed_messages
 from .settings import apply_sheet_settings
+from .textutil import one_line
 
 # この時刻以降に受信した（本文に利用日時の記載が無い）通知は、翌日の取引として扱う。
 # 日次決算を送った後の利用が「今日」に紛れ込まないよう、送信時刻（DAILY_REPORT_HOUR）の
@@ -126,7 +127,7 @@ def process_new_emails() -> int:
         try:
             flush()
         except Exception as e:
-            print(f"記録の書き込みに失敗しました: {e}")
+            print(f"記録の書き込みに失敗しました: {one_line(e)}")
             notify.notify_error("process_new_emails（記録の書き込み）", e)
             # 書き込めなかったメールは「処理済み」の目印を外し、次回の実行でやり直す
             # （目印だけ付いて記録されない、という取りこぼしを防ぐ）
@@ -158,6 +159,9 @@ def _check_missed_messages(service, sender_configs) -> None:
 SKIP_SUBJECT = "skip_subject"
 
 
+MERCHANT_MAX_LENGTH = 200
+
+
 def parse_card_email(subject: str, from_header: str, body: str, date_ms: int, sender_configs: list[dict]):
     """カード利用通知メール1通から、記録する1行（記録日, 店名, 金額, カテゴリ）を作る。
     「読み取る件名」に合わないメールは SKIP_SUBJECT、金額が読めなければ None を返す。
@@ -182,7 +186,8 @@ def parse_card_email(subject: str, from_header: str, body: str, date_ms: int, se
         service_name = (sender_config or {}).get("name") or "カード"
         merchant = f"{service_name}{sheets_client.FLASH_REPORT_MARK}・店名は後日）"
     else:
-        merchant = parser.extract_merchant_name(body, extracted.match_index, subject)
+        # 長すぎる店舗名はシートの1マスに入らず、まとめ書きが失敗し続けるので切る
+        merchant = parser.extract_merchant_name(body, extracted.match_index, subject)[:MERCHANT_MAX_LENGTH]
     if extracted.note:
         merchant = f"{merchant}（{extracted.note}）"
 
@@ -225,7 +230,7 @@ def _process_messages(service, sender_configs, pending_rows, pending_ids, flush)
         except StopIteration:
             break
         except Exception as e:
-            print(f"新着メールの取得中にエラーが発生したため、今回はここで打ち切ります: {e}")
+            print(f"新着メールの取得中にエラーが発生したため、今回はここで打ち切ります: {one_line(e)}")
             notify.notify_error("process_new_emails（fetch_unprocessed_messages）", e)
             break
 
@@ -234,7 +239,7 @@ def _process_messages(service, sender_configs, pending_rows, pending_ids, flush)
             if parsed == SKIP_SUBJECT:
                 continue
             if parsed is None:
-                print(f"金額を抽出できませんでした: {msg['subject']}")
+                print(f"金額を抽出できませんでした: {one_line(msg['subject'])}")
                 continue
 
             matched_count += 1
@@ -244,7 +249,7 @@ def _process_messages(service, sender_configs, pending_rows, pending_ids, flush)
             if len(pending_rows) >= BATCH_SIZE:
                 flush()  # 失敗した場合は pending_rows を残したまま次へ進み、最後にもう一度まとめて試す
 
-            print(f"記録: {effective_date:%Y/%m/%d %H:%M} {merchant} ¥{amount:,} [{category}]")
+            print(f"記録: {effective_date:%Y/%m/%d %H:%M} {one_line(merchant)} ¥{amount:,} [{category}]")
 
             # 高額利用の即時アラート（返金は対象外。過去分をまとめて処理したときに
             # 昔の取引のアラートが大量に届かないよう、直近の利用だけを対象にする）
@@ -260,7 +265,7 @@ def _process_messages(service, sender_configs, pending_rows, pending_ids, flush)
         except Exception as e:
             # 1件の処理に失敗しても、他のメールの処理は続ける。
             # ラベルはすでに付与済みなので再処理されないが、記録漏れに気づけるようメール通知する。
-            print(f"メールの処理に失敗しました（件名: {msg['subject']}）: {e}")
+            print(f"メールの処理に失敗しました（件名: {one_line(msg['subject'])}）: {one_line(e)}")
             notify.notify_error(f"process_new_emails（件名: {msg['subject']}）", e)
 
     return matched_count

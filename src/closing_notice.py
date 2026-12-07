@@ -18,6 +18,7 @@ from datetime import datetime
 from . import config, sheets_client, line_client, parser
 from .gmail_client import get_gmail_service, fetch_unprocessed_payment_notice_messages
 from .periods import add_months, period_for_closing_month
+from .textutil import one_line
 
 PAYMENT_DATE_PATTERN = re.compile(r"(\d{1,2})月(\d{1,2})日")
 # 店舗名に付いている為替換算メモ「（12.34USD（1USD=150円換算））」から
@@ -155,7 +156,7 @@ def process_payment_notice_email() -> bool:
         received_at = datetime.now()  # 概算でよい（年またぎ判定にのみ使用）
         payment_date = _extract_payment_date(msg["body"], received_at)
         if not payment_date:
-            print(f"支払日を抽出できませんでした: {msg['subject']}")
+            print(f"支払日を抽出できませんでした: {one_line(msg['subject'])}")
             continue
 
         period = _closing_period_for_payment(payment_date)
